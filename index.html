@@ -201,6 +201,12 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .sech h3{font-size:16px;font-weight:800;display:flex;align-items:center;gap:8px}
 .sech h3 .ic{color:var(--sun)}
 .sech span{font-size:12.5px;color:var(--muted)}
+.plan{padding:3px}
+.plan button{min-height:30px;padding:0 14px;gap:7px;font-size:14px}
+.plan button .ic{width:16px;height:16px}
+.plan button.on .ic{color:var(--sun)}
+.planhint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:14px;background:var(--surface-2);font-size:13.5px;color:var(--muted)}
+.planhint .ic{color:var(--sun)}
 .carry{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:16px;background:var(--sun-soft);font-size:14px}
 .carry span{flex:1;min-width:200px}
 .nudge{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 16px}
@@ -386,7 +392,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 const SOURCES = {
   mine: {
     label:'Mine', name:'My Day',
-    url:'https://script.google.com/macros/s/AKfycbyX_C8QeMupkS-vwm_ZDWZBwfB_eEKL1KY7scjfgSyK50ReE9ZQ-4CQLPxBkRw0Xifr0w/exec',
+    url:'PASTE_MYDAY_WEB_APP_URL_HERE',
     me:'aarjay'
   },
   ise: {
@@ -397,7 +403,7 @@ const SOURCES = {
   },
   goreto: {
     label:'Goreto', name:'Goreto Experiences',
-    url:'https://script.google.com/macros/s/AKfycbyinvdvzlz8EzTQmwozZ_cyqE8RFCflRySlOlkogQCDCWHaMArpAAI0c_5DVYnGsoyH/exec',
+    url:'PASTE_GORETO_WEB_APP_URL_HERE',
     site:'https://aarjitpoudel.github.io/goreto-experiences/',
     me:'aarjit', partner:'anup', partnerName:'Anup'
   }
@@ -411,6 +417,7 @@ const ST = {todo:'To do', doing:'In progress', done:'Done'};
 const BOTH = 'both';
 const VIEWS = {today:['Today','sun'], tasks:['All tasks','tasks'], waiting:['Waiting on','hourglass'], apps:['Apps','grid']};
 const P = {
+  moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   tasks:'<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   hourglass:'<path d="M6 2h12M6 22h12M7 2v4a5 5 0 0 0 10 0V2M7 22v-4a5 5 0 0 1 10 0v4"/>',
@@ -440,7 +447,8 @@ function lsDel(k){ try { localStorage.removeItem(k); } catch(e){} }
 function linkify(s){ return esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`); }
 
 /* ================= dates ================= */
-function today(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function dayKey(off){ const d = new Date(); d.setDate(d.getDate() + (off || 0)); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+const today = () => dayKey(0), tomorrow = () => dayKey(1);
 function parseD(s){ if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return null; const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); }
 function fmtDate(s){ const d = parseD(s); if (!d) return ''; const o = {day:'numeric', month:'short'}; if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric'; return d.toLocaleDateString('en-GB', o); }
 function dayDiff(s){ const d = parseD(s); return d ? Math.round((d - parseD(today())) / 86400000) : null; }
@@ -469,7 +477,7 @@ function weekdayOf(s){ const d = parseD(s); return d ? d.toLocaleDateString('en-
 
 /* ================= sources: one Apps Script web app each ================= */
 const NUM_F = new Set(['progress', 'hours', 'at', 'createdAt', 'updatedAt', 'seenAt']);
-const JSON_F = new Set(['comments', 'events', 'readIds', 'keys']);
+const JSON_F = new Set(['comments', 'events', 'readIds', 'keys', 'days']);
 function typeRow(row){
   const o = {};
   for (const k in row){
@@ -601,29 +609,47 @@ function nameIn(s, user){
   return user ? 'Someone' : '—';
 }
 
-/* ================= Today picks (stored in My Day's own sheet) ================= */
-function todayDoc(){
-  const d = (SRC.mine.cache.meta || {}).today;
-  return d ? {date:d.date || '', keys:Array.isArray(d.keys) ? d.keys : []} : {date:'', keys:[]};
+/* ================= day plans: Today and Tomorrow (stored in My Day's own sheet) ================= */
+// One "plans" document holds {date: [task keys]} for the last two weeks. A plan made the night before
+// is simply the plan for that date, so it becomes Today on its own in the morning.
+let planDay = 'today';   // which day the ☀/☾ buttons and quick add are filling right now
+const planDate = () => planDay === 'tomorrow' ? tomorrow() : today();
+const dayName = d => d === today() ? 'Today' : d === tomorrow() ? 'Tomorrow' : weekdayOf(d);
+function plansDoc(){
+  const m = SRC.mine.cache.meta || {};
+  const days = m.plans && m.plans.days;
+  if (days && typeof days === 'object' && !Array.isArray(days)) return days;
+  const t = m.today;   // older single-day format
+  return t && t.date && Array.isArray(t.keys) ? {[t.date]:t.keys} : {};
 }
-function picks(){ const d = todayDoc(); return d.date === today() ? d.keys : []; }
-function livePicks(){ return picks().map(byKey).filter(Boolean); }
+function picks(date){ const k = plansDoc()[date || today()]; return Array.isArray(k) ? k : []; }
+const hasPlan = date => Array.isArray(plansDoc()[date]);
+function livePicks(date){ return picks(date).map(byKey).filter(Boolean); }
 function carryOver(){
-  const d = todayDoc();
-  if (!d.date || d.date === today()) return [];
-  return d.keys.filter(k => { const t = byKey(k); return t && !isDone(t); });
+  // Unfinished tasks from the last planned day, offered only while today has no plan yet.
+  if (hasPlan(today())) return {date:'', keys:[]};
+  const days = plansDoc(), past = Object.keys(days).filter(d => d < today() && Array.isArray(days[d]) && days[d].length).sort();
+  const last = past[past.length - 1];
+  if (!last) return {date:'', keys:[]};
+  return {date:last, keys:days[last].filter(k => { const t = byKey(k); return t && !isDone(t); })};
 }
-async function setPicks(keys){
-  try { await SRC.mine.write('set', 'meta', 'today', {date:today(), keys:[...new Set(keys)], updatedAt:Date.now()}); }
+function leftToday(){ const tm = new Set(picks(tomorrow())); return picks(today()).filter(k => { const t = byKey(k); return t && !isDone(t) && !tm.has(k); }); }
+async function setPlan(date, keys){
+  const days = Object.assign({}, plansDoc());
+  days[date] = [...new Set(keys)];
+  const cut = dayKey(-14);
+  Object.keys(days).forEach(d => { if (d < cut) delete days[d]; });
+  try { await SRC.mine.write('set', 'meta', 'plans', {days, updatedAt:Date.now()}); }
   catch(e){ toast(errMsg(e)); }
 }
-function togglePick(k){
-  const cur = picks();
-  if (cur.includes(k)){ setPicks(cur.filter(x => x !== k)); toast('Removed from Today'); return; }
-  const open = livePicks().filter(t => !isDone(t)).length;
-  if (open >= MAX_PICKS){ toast(`Today already has ${MAX_PICKS} open tasks. Finish or remove one first.`); return; }
-  setPicks([...cur, k]); toast('Added to Today');
+function togglePick(k, date){
+  date = date || planDate();
+  const cur = picks(date), lbl = dayName(date);
+  if (cur.includes(k)){ setPlan(date, cur.filter(x => x !== k)); toast(`Removed from ${lbl}`); return; }
+  if (livePicks(date).filter(t => !isDone(t)).length >= MAX_PICKS){ toast(`${lbl} already has ${MAX_PICKS} open tasks. Finish or remove one first.`); return; }
+  setPlan(date, [...cur, k]); toast(`Added to ${lbl}`);
 }
+const planIcon = () => planDay === 'tomorrow' ? 'moon' : 'sun';
 
 /* ================= notifications from Mo and Anup ================= */
 function feedOf(s, user){ const f = (s.cache.feed || {})[user] || {}; return {events:f.events || [], readIds:f.readIds || [], seenAt:f.seenAt || 0}; }
@@ -730,7 +756,7 @@ function mountShell(){
 }
 function counts(){
   const mine = allTasks().filter(t => isForMe(t) && !isDone(t));
-  return {today:livePicks().filter(t => !isDone(t)).length, tasks:mine.length, waiting:allTasks().filter(t => isWaiting(t) && !isDone(t)).length, apps:0};
+  return {today:livePicks(today()).filter(t => !isDone(t)).length, tasks:mine.length, waiting:allTasks().filter(t => isWaiting(t) && !isDone(t)).length, apps:0};
 }
 function renderChrome(){
   const c = counts();
@@ -771,7 +797,8 @@ function closePanel(){ if (panelOpen){ panelOpen = false; renderPanel(); } }
 /* ---------- task rows ---------- */
 function rowHTML(t, opts){
   opts = opts || {};
-  const s = S(t.src), d = dueInfo(t), done = isDone(t), picked = picks().includes(t.key), p = clampP(t.progress);
+  const s = S(t.src), d = dueInfo(t), done = isDone(t), picked = picks(planDate()).includes(t.key), p = clampP(t.progress);
+  const lbl = dayName(planDate());
   const fresh = unreadRefs().has(t.key);
   const bits = [srcTag(t.src)];
   if (d.txt) bits.push(`<span class="due ${d.cls}">${ic('cal')}${esc(d.txt)}</span>`);
@@ -780,10 +807,11 @@ function rowHTML(t, opts){
   else if (s.shared && t.by === s.partner && t.assignee === s.me) bits.push(`<span>from ${esc(s.partnerName)}</span>`);
   if (!done && p > 0) bits.push(`<span>${p}%</span>`);
   if ((t.comments || []).length) bits.push(`<span>${ic('chat')}${t.comments.length}</span>`);
+  if (!done && !opts.noPlanTag){ const other = planDay === 'tomorrow' ? today() : tomorrow(); if (picks(other).includes(t.key)) bits.push(`<span>${ic(planDay === 'tomorrow' ? 'sun' : 'moon')}${dayName(other)}</span>`); }
   return `<article class="trow ${done ? 'done' : ''}" data-act="openTask" data-k="${esc(t.key)}" tabindex="0" role="button" aria-label="${esc(t.title)}">
     <button class="check ${done ? 'on' : ''}" data-act="toggleDone" data-k="${esc(t.key)}" aria-label="${done ? 'Mark as not done' : 'Mark as done'}">${ic('check')}</button>
     <div class="tmain"><div class="ttitle">${fresh ? '<i class="newdot"></i>' : ''}<span>${esc(t.title || 'Untitled')}</span></div><div class="tmeta">${bits.join('')}</div></div>
-    ${opts.noSun || done ? '' : `<button class="sunbtn ${picked ? 'on' : ''}" data-act="pick" data-k="${esc(t.key)}" title="${picked ? 'Remove from Today' : 'Add to Today'}" aria-label="${picked ? 'Remove from Today' : 'Add to Today'}" aria-pressed="${picked}">${ic('sun')}</button>`}
+    ${opts.noSun || done ? '' : `<button class="sunbtn ${picked ? 'on' : ''}" data-act="pick" data-k="${esc(t.key)}" title="${picked ? 'Remove from ' + lbl : 'Add to ' + lbl}" aria-label="${picked ? 'Remove from ' + lbl : 'Add to ' + lbl}" aria-pressed="${picked}">${ic(planIcon())}</button>`}
   </article>`;
 }
 function unreadRefs(){ return new Set(unread().filter(e => e.col === 'tasks').map(e => e.src + ':' + e.ref)); }
@@ -803,14 +831,18 @@ function mountToday(){
       <button class="btn ghost sm" type="button" data-act="newTask" data-v="today">More options</button>
     </form>
     <div id="nudge"></div>
-    <section class="sec"><div class="sech"><h3>${ic('sun')}Today</h3><span id="todayCount"></span></div><div id="carry"></div><div class="tlist" id="todayList"></div></section>
+    <section class="sec"><div class="sech"><div class="seg plan" id="planSeg"></div><span id="todayCount"></span></div><div id="carry"></div><div class="tlist" id="todayList"></div></section>
     <section class="sec"><div class="sech"><h3 id="attnTitle">Needs attention</h3><button class="link" data-act="nav" data-v="tasks">All tasks</button></div><div class="tlist" id="attnList"></div></section>`;
   refreshToday();
 }
 function refreshToday(){
   if (!$('#todayList')) return;
   $('#hello').textContent = `${greet()}, Aarjay`;
-  const pk = livePicks(), done = pk.filter(isDone).length, total = pk.length;
+  const pk = livePicks(today()), done = pk.filter(isDone).length, total = pk.length;
+  const tmw = planDay === 'tomorrow', pd = planDate(), plan = tmw ? livePicks(pd) : pk;
+  const tmwN = livePicks(tomorrow()).filter(t => !isDone(t)).length;
+  $('#planSeg').innerHTML = `<button class="${tmw ? '' : 'on'}" data-act="planDay" data-v="today">${ic('sun')}Today</button><button class="${tmw ? 'on' : ''}" data-act="planDay" data-v="tomorrow">${ic('moon')}Tomorrow${tmwN && !tmw ? ` <span class="muted">${tmwN}</span>` : ''}</button>`;
+  $('#qIn').placeholder = tmw ? 'Add a personal task for tomorrow…' : 'Add a personal task for today…';
   const mine = allTasks().filter(t => isForMe(t) && !isDone(t));
   const over = mine.filter(t => t.due && dayDiff(t.due) < 0).length;
   $('#helloSub').textContent = total ? `${done} of ${total} done today${over ? ` · ${over} overdue` : ''}` : mine.length ? `${mine.length} open ${mine.length === 1 ? 'task' : 'tasks'}${over ? ` · ${over} overdue` : ''}. Pick a few for today.` : 'A clear plate.';
@@ -822,14 +854,22 @@ function refreshToday(){
   $('#nudge').innerHTML = off.length ? `<div class="nudge card"><span class="mark sm">${ic('plug')}</span><p><b>Connect ${off.map(s => esc(s.label)).join(' and ')}</b> to see the tasks you have there in this list too.</p><button class="btn ghost sm" data-act="nav" data-v="apps">Connect</button></div>` : '';
   // today list
   const loading = !SRC.mine.loaded;
-  $('#todayCount').textContent = total ? `${done} of ${total}` : '';
-  const carry = !total ? carryOver() : [];
-  $('#carry').innerHTML = carry.length ? `<div class="carry">${ic('sun')}<span>${carry.length} unfinished from ${esc(weekdayOf(todayDoc().date))}.</span><button class="btn ghost sm" data-act="carry">Bring ${carry.length === 1 ? 'it' : 'them'} to today</button></div>` : '';
-  const ordered = [...pk.filter(t => !isDone(t)), ...pk.filter(isDone)];
-  $('#todayList').innerHTML = loading ? '<div class="loading">Loading…</div>' : ordered.length ? ordered.map(t => rowHTML(t)).join('')
-    : emptyHTML('sun', 'Plan your day', `Tap the ${ic('sun').replace('class="ic"', 'class="ic" style="width:14px;height:14px;vertical-align:-2px"')} on any task below to add it here, or type one above. Keep it to a few things.`, '', 'sm');
+  const pdLong = parseD(pd).toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'short'});
+  $('#todayCount').textContent = tmw ? `${pdLong}${plan.length ? ` · ${plan.length} planned` : ''}` : total ? `${done} of ${total} done` : '';
+  const small = n => ic(n).replace('class="ic"', 'class="ic" style="width:14px;height:14px;vertical-align:-2px"');
+  if (tmw){
+    const left = leftToday();
+    $('#carry').innerHTML = left.length ? `<div class="carry">${ic('moon')}<span>${left.length} unfinished from today.</span><button class="btn ghost sm" data-act="carryTmw">Add ${left.length === 1 ? 'it' : 'them'} to tomorrow</button></div>` : '';
+  } else {
+    const carry = carryOver();
+    $('#carry').innerHTML = carry.keys.length ? `<div class="carry">${ic('sun')}<span>${carry.keys.length} unfinished from ${esc(weekdayOf(carry.date))}.</span><button class="btn ghost sm" data-act="carry">Bring ${carry.keys.length === 1 ? 'it' : 'them'} to today</button></div>` : '';
+  }
+  const ordered = [...plan.filter(t => !isDone(t)), ...plan.filter(isDone)];
+  $('#todayList').innerHTML = loading ? '<div class="loading">Loading…</div>' : ordered.length ? ordered.map(t => rowHTML(t, {noPlanTag:true})).join('')
+    : tmw ? emptyHTML('moon', 'Plan tomorrow', `Tap the ${small('moon')} on any task below, or type one above. In the morning these become your Today list by themselves.`, '', 'sm')
+    : emptyHTML('sun', 'Plan your day', `Tap the ${small('sun')} on any task below to add it here, or type one above. Keep it to a few things.`, '', 'sm');
   // needs attention, or up next
-  const pset = new Set(picks());
+  const pset = new Set(picks(pd));
   const pool = mine.filter(t => !pset.has(t.key)).sort(cmp);
   let attn = pool.filter(t => (t.due && dayDiff(t.due) <= 3) || urgKey(t.urgency) === 'urgent');
   let title = 'Needs attention';
@@ -847,6 +887,7 @@ function mountTasks(){
     <div class="tbar"><div class="chips" id="srcChips"></div>
       <div class="tools"><div class="seg" id="stateSeg"></div>
       <label class="search" for="tSearch">${ic('search')}<input id="tSearch" type="search" placeholder="Search tasks…" autocomplete="off" aria-label="Search tasks"></label></div></div>
+    <div id="planHint"></div>
     <div class="sec" id="tGroups"></div>`;
   const q = $('#tSearch'); q.value = taskQuery;
   q.addEventListener('input', () => { taskQuery = q.value; refreshTasks(); });
@@ -866,6 +907,7 @@ function refreshTasks(){
   if (words.length) list = list.filter(t => { const hay = [t.title, t.notes, S(t.src).label].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
   const open = mineAll.filter(t => !isDone(t));
   $('#tSum').textContent = `${open.length} open across ${srcs.length} ${srcs.length === 1 ? 'list' : 'lists'}`;
+  $('#planHint').innerHTML = planDay === 'tomorrow' ? `<div class="planhint">${ic('moon')}<span class="grow">Planning tomorrow: the ☾ button adds a task to tomorrow's list.</span><button class="link" data-act="planDay" data-v="today">Switch to today</button></div>` : '';
   const el = $('#tGroups');
   if (!srcs.every(s => s.loaded)){ if (!list.length){ el.innerHTML = '<div class="loading">Loading…</div>'; return; } }
   if (!list.length){
@@ -969,11 +1011,11 @@ function refreshDrawer(first){
   if (!openKey || $('#drawer').hidden || dragging) return;
   const t = byKey(openKey);
   if (!t){ if (S(openKey.split(':')[0]) && S(openKey.split(':')[0]).loaded){ closeDrawer(); toast('That task was deleted.'); } return; }
-  const s = S(t.src), p = clampP(t.progress), st = ST[t.status] ? t.status : 'todo', d = dueInfo(t), picked = picks().includes(t.key);
+  const s = S(t.src), p = clampP(t.progress), st = ST[t.status] ? t.status : 'todo', d = dueInfo(t), picked = picks(planDate()).includes(t.key), lbl = dayName(planDate());
   $('#dHead').innerHTML = confirmDel
     ? `<span class="confirm grow">${s.shared ? `Delete for you and ${esc(s.partnerName)}?` : 'Delete this task?'}</span><button class="btn ghost sm" data-act="cancelDel">Cancel</button><button class="btn red sm" data-act="delTask">Delete</button>`
     : `${srcTag(t.src)}<span class="grow"></span>
-      ${isDone(t) ? '' : `<button class="sunbtn ${picked ? 'on' : ''}" data-act="pick" data-k="${esc(t.key)}" title="${picked ? 'Remove from Today' : 'Add to Today'}" aria-pressed="${picked}">${ic('sun')}</button>`}
+      ${isDone(t) ? '' : `<button class="sunbtn ${picked ? 'on' : ''}" data-act="pick" data-k="${esc(t.key)}" title="${picked ? 'Remove from ' + lbl : 'Add to ' + lbl}" aria-label="${picked ? 'Remove from ' + lbl : 'Add to ' + lbl}" aria-pressed="${picked}">${ic(planIcon())}</button>`}
       ${s.site ? `<a class="icon-btn" href="${esc(s.site)}" target="_blank" rel="noopener" title="Open in ${esc(s.label)}" aria-label="Open in ${esc(s.label)}">${ic('ext')}</a>` : ''}
       <button class="icon-btn" data-act="editTask" title="Edit" aria-label="Edit">${ic('edit')}</button>
       <button class="icon-btn" data-act="askDel" title="Delete" aria-label="Delete">${ic('trash')}</button>
@@ -1040,7 +1082,7 @@ async function deleteTask(){
   closeDrawer();
   try {
     await s.write('remove', 'tasks', t.id);
-    if (picks().includes(t.key)) setPicks(picks().filter(x => x !== t.key));
+    for (const day of [today(), tomorrow()]) if (picks(day).includes(t.key)) await setPlan(day, picks(day).filter(x => x !== t.key));
     toast('Task deleted');
   } catch(e){ toast(errMsg(e)); }
 }
@@ -1074,7 +1116,7 @@ function openTaskForm(key, forToday){
         <label class="field" for="fDue"><span class="lab">Estimated finish</span><input class="in" id="fDue" type="date"></label>
       </div>
       <label class="field" for="fNotes"><span class="lab">Notes</span><textarea class="in" id="fNotes" rows="3" placeholder="Details, links, anything useful"></textarea></label>
-      ${t ? '' : `<label class="toggle"><input type="checkbox" id="fToday" ${forToday || view === 'today' ? 'checked' : ''}> Add to Today</label>`}
+      ${t ? '' : (() => { const pv = forToday || view === 'today' ? planDay : 'none'; return `<div class="field"><span class="lab">Plan it for</span><div class="seg" data-seg="plan" data-value="${pv}">${[['none', 'Not yet'], ['today', 'Today'], ['tomorrow', 'Tomorrow']].map(([k, l]) => `<button type="button" data-act="seg" data-v="${k}" class="${pv === k ? 'on' : ''}">${k !== 'none' ? ic(k === 'today' ? 'sun' : 'moon') : ''}${l}</button>`).join('')}</div></div>`; })()}
       <p class="lerr" id="fErr" role="alert" style="min-height:0"></p>
     </div>
     <div class="mfoot"><button type="button" class="btn ghost" data-act="closeModal">Cancel</button><button class="btn primary" type="submit" id="fSubmit">${t ? 'Save' : 'Add task'}</button></div>
@@ -1098,10 +1140,13 @@ async function submitTask(f){
       notify(s, 'task_edit', old.id, title);
       toast('Task saved');
     } else {
-      const id = uid(), addToday = $('#fToday') && $('#fToday').checked;
+      const id = uid(), planFor = seg('plan');
       await s.write('set', 'tasks', id, Object.assign({}, body, {status:'todo', progress:0, by:s.me, createdAt:Date.now(), comments:[]}));
       notify(s, 'task_new', id, title, '', {assignee:body.assignee});
-      if (addToday && (body.assignee === s.me || body.assignee === BOTH)) await setPicks([...picks(), s.key + ':' + id]);
+      if ((planFor === 'today' || planFor === 'tomorrow') && (body.assignee === s.me || body.assignee === BOTH)){
+        const day = planFor === 'tomorrow' ? tomorrow() : today();
+        await setPlan(day, [...picks(day), s.key + ':' + id]);
+      }
       toast(s.shared && body.assignee === s.partner ? `Assigned to ${s.partnerName}` : s.shared && body.assignee === BOTH ? `Added for you and ${s.partnerName}` : 'Task added');
     }
     closeModal();
@@ -1113,9 +1158,9 @@ async function quickAdd(input){
   input.value = '';
   try {
     await s.write('set', 'tasks', id, {title, assignee:s.me, urgency:'medium', added:today(), due:'', notes:'', status:'todo', progress:0, by:s.me, createdAt:Date.now(), updatedAt:Date.now(), comments:[]});
-    const open = livePicks().filter(t => !isDone(t)).length;
-    if (open < MAX_PICKS) await setPicks([...picks(), 'mine:' + id]);
-    else toast('Added to your list. Today is full, so it is not on Today.');
+    const day = planDate(), open = livePicks(day).filter(t => !isDone(t)).length;
+    if (open < MAX_PICKS) await setPlan(day, [...picks(day), 'mine:' + id]);
+    else toast(`Added to your list. ${dayName(day)} is full, so it is not on ${dayName(day)}.`);
   } catch(e){ input.value = title; toast(errMsg(e)); }
 }
 
@@ -1177,7 +1222,9 @@ document.addEventListener('click', e => {
     case 'openTask': openTask(k); break;
     case 'toggleDone': toggleDone(k); break;
     case 'pick': togglePick(k); break;
-    case 'carry': setPicks(carryOver()); toast('Brought back to today'); break;
+    case 'carry': setPlan(today(), [...picks(today()), ...carryOver().keys]); toast('Brought back to today'); break;
+    case 'carryTmw': setPlan(tomorrow(), [...picks(tomorrow()), ...leftToday()]); toast('Added to tomorrow'); break;
+    case 'planDay': planDay = v === 'tomorrow' ? 'tomorrow' : 'today'; if (view === 'today') refreshToday(); else if (view === 'tasks') refreshTasks(); break;
     case 'newTask': openTaskForm(null, v === 'today'); break;
     case 'editTask': if (openKey) openTaskForm(openKey); break;
     case 'closeDrawer': closeDrawer(); break;
